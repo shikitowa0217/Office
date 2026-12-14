@@ -7,7 +7,7 @@ import {
   LineBasicMaterial,
   LineSegments,
   Mesh,
-  MeshLambertMaterial,
+  MeshStandardMaterial,
   TorusGeometry,
   type Material,
 } from "three";
@@ -15,13 +15,13 @@ import type { GoalPose } from "./visual";
 
 export const LOUNGE_DROP = -0.34;
 
-const paper = new MeshLambertMaterial({ color: 0xc8c2b4 });
-const board = new MeshLambertMaterial({ color: 0x4a4038 });
-const clip = new MeshLambertMaterial({ color: 0x8a8680 });
-const headsetMat = new MeshLambertMaterial({ color: 0x2a2c30 });
-const mugMat = new MeshLambertMaterial({ color: 0x6a5348 });
-const folderMat = new MeshLambertMaterial({ color: 0x6e6248 });
-const packetMat = new MeshLambertMaterial({ color: 0xb5a67c });
+const paper = new MeshStandardMaterial({ color: 0xc8c2b4, roughness: 0.9 });
+const board = new MeshStandardMaterial({ color: 0x4a4038, roughness: 0.7 });
+const clip = new MeshStandardMaterial({ color: 0x8a8680, roughness: 0.35, metalness: 0.8 });
+const headsetMat = new MeshStandardMaterial({ color: 0x2a2c30, roughness: 0.5 });
+const mugMat = new MeshStandardMaterial({ color: 0x6a5348, roughness: 0.4 });
+const folderMat = new MeshStandardMaterial({ color: 0x6e6248, roughness: 0.8 });
+const packetMat = new MeshStandardMaterial({ color: 0xb5a67c, roughness: 0.85 });
 const outlineMat = new LineBasicMaterial({ color: 0xb4b4b4 });
 
 export interface Rig {
@@ -59,11 +59,11 @@ function part(parent: Group, w: number, h: number, d: number, material: Material
 
 export function createBot(colorHex: string, accessory: string): Rig {
   const { color, outline } = profileFill(colorHex);
-  const mat = new MeshLambertMaterial({ color });
+  const mat = new MeshStandardMaterial({ color, roughness: 0.82, metalness: 0 });
   const hairColor = color.clone();
   if (outline) hairColor.set("#3a3a3a");
   else hairColor.multiplyScalar(0.72);
-  const hairMat = new MeshLambertMaterial({ color: hairColor });
+  const hairMat = new MeshStandardMaterial({ color: hairColor, roughness: 0.9 });
   const group = new Group();
 
   part(group, 0.36, 0.42, 0.2, mat, 0, 0.72, 0, outline);
@@ -123,6 +123,9 @@ export function createBot(colorHex: string, accessory: string): Rig {
   carry.visible = false;
 
   group.add(legL, legR, armL, armR, carry);
+  group.traverse((node) => {
+    if ((node as Mesh).isMesh) node.castShadow = true;
+  });
   return { group, legL, legR, armL, armR, carry };
 }
 

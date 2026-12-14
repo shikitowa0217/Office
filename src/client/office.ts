@@ -1,5 +1,4 @@
 import {
-  AmbientLight,
   BoxGeometry,
   CanvasTexture,
   Color,
@@ -7,30 +6,34 @@ import {
   DirectionalLight,
   Group,
   HemisphereLight,
-  IcosahedronGeometry,
   LinearFilter,
-  LinearMipmapLinearFilter,
   Mesh,
   MeshBasicMaterial,
-  MeshLambertMaterial,
-  NoToneMapping,
+  NeutralToneMapping,
+  PCFSoftShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
+  PMREMGenerator,
   Scene,
   SRGBColorSpace,
   Vector2,
   WebGLRenderer,
   type Material,
-  type Texture,
 } from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import type { FeedEvent, UsageSnapshot } from "../shared/types";
 import { applyPose, createBot, poseHeight, type Rig } from "./bots";
-import { CORNER, route, WORLD, type OfficePlan, type Point } from "./layout";
+import { route, type OfficePlan, type Point } from "./layout";
+import { mergeStatic } from "./merge";
+import { createPalette } from "./props";
+import { buildDecor, buildDesks, buildFloor, buildRacks, buildShell, type DeskMonitor } from "./scenery";
+import { canvasTexture } from "./textures";
 import type { GoalPose, VisualBot } from "./visual";
 
 export interface OfficeView {
@@ -86,39 +89,31 @@ interface Actor {
   carryOn: boolean;
 }
 
-function worldToCanvas(x: number, z: number, texW: number, texH: number): [number, number] {
-  const u = (x + WORLD.width / 2) / WORLD.width;
-  const v = (WORLD.depth / 2 - z) / WORLD.depth;
-  return [u * texW, (1 - v) * texH];
-}
-
 function shortName(name: string): string {
   const chars = [...name];
   if (chars.length <= 14) return name;
   return `${chars.slice(0, 13).join("")}…`;
 }
 
-function seeded(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 export function createOffice(container: HTMLElement, plan: OfficePlan): OfficeView {
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const renderer = new WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
   renderer.outputColorSpace = SRGBColorSpace;
-  renderer.toneMapping = NoToneMapping;
+  renderer.toneMapping = NeutralToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = PCFSoftShadowMap;
   renderer.setClearColor(0x141311, 1);
   renderer.domElement.className = "gl";
   container.appendChild(renderer.domElement);
 
   const scene = new Scene();
   scene.background = new Color(0x141311);
+  // Soft image-based light so metal, glass and screens pick up believable reflections.
+  const pmrem = new PMREMGenerator(renderer);
+  scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  scene.environmentIntensity = 0.32;
+  pmrem.dispose();
   const camera = new PerspectiveCamera(38, 1, 0.1, 80);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = false;
@@ -138,65 +133,34 @@ export function createOffice(container: HTMLElement, plan: OfficePlan): OfficeVi
   composer.addPass(new RenderPass(scene, camera));
   const bloomPass = new UnrealBloomPass(new Vector2(1, 1), 0.1, 0.28, 0.94);
   composer.addPass(bloomPass);
+  composer.addPass(new OutputPass());
 
-  const hemi = new HemisphereLight(0xf3ecdf, 0x3a342c, 1.05);
-  const key = new DirectionalLight(0xfff4e6, 0.72);
-  key.position.set(-7, 14, 10);
-  const fill = new DirectionalLight(0xdfe6ea, 0.28);
-  fill.position.set(9, 8, 4);
-  const ambient = new AmbientLight(0xf7f1e6, 0.28);
-  scene.add(hemi, key, fill, ambient);
+  const hemi = new HemisphereLight(0xf4efe6, 0x4a4238, 0.9);
+  // A high sun through the windows: short, soft shadows that ground every object.
+  const sun = new DirectionalLight(0xfff1de, 2.1);
+  sun.position.set(6, 20, 5);
+  sun.target.position.set(0, 0, 0);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(4096, 4096);
+  sun.shadow.camera.left = -17;
+  sun.shadow.camera.right = 17;
+  sun.shadow.camera.top = 17;
+  sun.shadow.camera.bottom = -17;
+  sun.shadow.camera.near = 5;
+  sun.shadow.camera.far = 45;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.025;
+  sun.shadow.radius = 3;
+  const fill = new DirectionalLight(0xdfe8f0, 0.35);
+  fill.position.set(-9, 8, 12);
+  scene.add(hemi, sun, sun.target, fill);
 
-  const wood = new MeshLambertMaterial({ color: 0x7a5840 });
-  const woodDark = new MeshLambertMaterial({ color: 0x4e392b });
-  const plaster = new MeshLambertMaterial({ color: 0x7c776e });
-  const frameMat = new MeshLambertMaterial({ color: 0x2c2c2c });
-  const frameEdge = new MeshLambertMaterial({ color: 0xa3a097 });
-  const glassMat = new MeshLambertMaterial({
-    color: 0xb7c2c4,
-    transparent: true,
-    opacity: 0.16,
-    depthWrite: true,
-  });
-  const potMat = new MeshLambertMaterial({ color: 0x5a5048 });
-  const leafMat = new MeshLambertMaterial({ color: 0x3e5a45 });
-  const leafMat2 = new MeshLambertMaterial({ color: 0x4d6a50 });
-  const cushionA = new MeshLambertMaterial({ color: 0x3d4558 });
-  const cushionB = new MeshLambertMaterial({ color: 0x6a4a4a });
-  const paperMat = new MeshLambertMaterial({ color: 0xb3a894 });
-  const ink = new MeshLambertMaterial({ color: 0x243044 });
-  const rackMat = new MeshLambertMaterial({ color: 0x242424 });
-  const counterMat = new MeshLambertMaterial({ color: 0x5c5348 });
-  const lanternMat = new MeshBasicMaterial({ color: 0x7a6550 });
-  const groundMat = new MeshLambertMaterial({ color: 0x12110f });
-  const notebookMat = new MeshLambertMaterial({ color: 0x3a3834 });
-
-  const ground = new Mesh(new PlaneGeometry(90, 90), groundMat);
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.y = -0.02;
-  scene.add(ground);
-
-  const carpet = makeCarpet(renderer, plan);
-  const floor = new Mesh(new PlaneGeometry(WORLD.width, WORLD.depth), new MeshLambertMaterial({ map: carpet }));
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = 0;
-  scene.add(floor);
-
-  buildShell(scene, plaster, frameMat, frameEdge, glassMat);
-  buildDesks(scene, plan, wood, woodDark, notebookMat);
-  buildDecor(scene, plan, {
-    potMat,
-    leafMat,
-    leafMat2,
-    cushionA,
-    cushionB,
-    paperMat,
-    ink,
-    counterMat,
-    lanternMat,
-    frameMat,
-    wood,
-  });
+  const pal = createPalette(renderer);
+  buildFloor(scene, renderer, plan);
+  buildShell(scene, pal);
+  const monitors = buildDesks(scene, plan, pal);
+  buildDecor(scene, plan, pal);
+  const frameMat = pal.plasticDark;
 
   const usageCanvas = document.createElement("canvas");
   usageCanvas.width = 2048;
@@ -208,8 +172,15 @@ export function createOffice(container: HTMLElement, plan: OfficePlan): OfficeVi
   const usageBack = new Mesh(new BoxGeometry(5.35, 2.55, 0.08), frameMat);
   const usageScreen = new Mesh(new PlaneGeometry(5.1, 2.35), new MeshBasicMaterial({ map: usageTex }));
   usageScreen.position.z = 0.05;
+  usageBack.castShadow = true;
   usageGroup.add(usageBack, usageScreen);
   scene.add(usageGroup);
+  const usagePole = new Mesh(new CylinderGeometry(0.05, 0.05, 1.2, 12), pal.blackMetal);
+  usagePole.position.set(7.6, 0.6, 4.95);
+  const usageFoot = new Mesh(new BoxGeometry(1.6, 0.04, 0.6), pal.blackMetal);
+  usageFoot.position.set(7.6, 0.02, 4.95);
+  usagePole.castShadow = usageFoot.castShadow = true;
+  scene.add(usagePole, usageFoot);
 
   const chart = makeScreen(renderer);
   const map = makeScreen(renderer);
@@ -218,7 +189,7 @@ export function createOffice(container: HTMLElement, plan: OfficePlan): OfficeVi
   placeScreen(scene, map.mesh, 9.15, 1.5, -9.52, frameMat);
   placeScreen(scene, terminal.mesh, 12.05, 1.42, -9.52, frameMat);
 
-  const leds = buildRacks(scene, rackMat);
+  const leds = buildRacks(scene, pal);
   let usage: UsageSnapshot | null = null;
   let events: FeedEvent[] = [];
   let usageKey = "";
@@ -598,6 +569,7 @@ export function createOffice(container: HTMLElement, plan: OfficePlan): OfficeVi
     if (renderer.getPixelRatio() !== dpr) resize();
     sync(director());
     stepActors(dt, now / 1000);
+    lightMonitors(monitors, actors.values());
     if (!reduceMotion) blink(leds, now / 1000);
     screenAcc += dt;
     if (screenAcc > 0.12) {
@@ -613,6 +585,8 @@ export function createOffice(container: HTMLElement, plan: OfficePlan): OfficeVi
     requestAnimationFrame(frame);
   }
 
+  // Actors are spawned later, so only scenery is baked.
+  mergeStatic(scene);
   resize();
   drawUsage();
   drawChart();
@@ -648,6 +622,19 @@ function settleY(actor: Actor, target: number, dt: number) {
   else actor.rig.group.position.y = y + (target - y) * Math.min(1, dt * 8);
 }
 
+/** A desk monitor glows while a bot is working at that desk; otherwise it is a dark glossy panel. */
+function lightMonitors(monitors: DeskMonitor[], actors: Iterable<Actor>) {
+  const working: Point[] = [];
+  for (const actor of actors) {
+    if (actor.goal === "work" && actor.waypoints.length === 0) working.push({ x: actor.x, z: actor.z });
+  }
+  for (const monitor of monitors) {
+    const on = working.some((p) => Math.abs(p.x - monitor.stand.x) < 0.3 && Math.abs(p.z - monitor.stand.z) < 0.3);
+    const next = on ? 0.85 : 0;
+    if (monitor.screen.emissiveIntensity !== next) monitor.screen.emissiveIntensity = next;
+  }
+}
+
 function blink(leds: Mesh[], time: number) {
   for (let i = 0; i < leds.length; i++) {
     const on = Math.floor(time * 0.65 + i * 0.41) % 5 === 0;
@@ -657,256 +644,7 @@ function blink(leds: Mesh[], time: number) {
   }
 }
 
-function canvasTexture(canvas: HTMLCanvasElement, renderer: WebGLRenderer): CanvasTexture {
-  const tex = new CanvasTexture(canvas);
-  tex.colorSpace = SRGBColorSpace;
-  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  tex.magFilter = LinearFilter;
-  tex.minFilter = LinearMipmapLinearFilter;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function makeCarpet(renderer: WebGLRenderer, plan: OfficePlan): CanvasTexture {
-  const max = renderer.capabilities.maxTextureSize || 4096;
-  const texW = Math.min(4096, max);
-  const texH = Math.max(2, Math.round(texW * (WORLD.depth / WORLD.width)));
-  const canvas = document.createElement("canvas");
-  canvas.width = texW;
-  canvas.height = texH;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("carpet canvas unavailable");
-  ctx.fillStyle = "#6a655c";
-  ctx.fillRect(0, 0, texW, texH);
-  const rand = seeded(0xc0ffee);
-  ctx.strokeStyle = "rgba(255,248,236,0.035)";
-  for (let i = 0; i < 1800; i++) {
-    const x = rand() * texW;
-    const y = rand() * texH;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + rand() * 18, y + rand() * 4);
-    ctx.stroke();
-  }
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  for (const zone of plan.zones) {
-    if (!zone.label || !zone.labelAt) continue;
-    const [cx, cy] = worldToCanvas(zone.labelAt.x, zone.labelAt.z, texW, texH);
-    const maxPx = (Math.min(zone.x1 - zone.x0, 12) / WORLD.width) * texW * 0.82;
-    let size = 168;
-    ctx.font = `600 ${size}px "Noto Sans", sans-serif`;
-    while (size > 48 && ctx.measureText(zone.label).width > maxPx) {
-      size -= 4;
-      ctx.font = `600 ${size}px "Noto Sans", sans-serif`;
-    }
-    ctx.fillStyle = "rgba(18, 14, 10, 0.38)";
-    ctx.fillText(zone.label, cx + Math.max(2, size * 0.02), cy + Math.max(2, size * 0.02));
-    ctx.fillStyle = "#f1ebe1";
-    ctx.fillText(zone.label, cx, cy);
-  }
-  return canvasTexture(canvas, renderer);
-}
-
-function wall(scene: Scene, mat: Material, x: number, z: number, w: number, d: number, h = 2.2) {
-  const mesh = new Mesh(new BoxGeometry(w, h, d), mat);
-  mesh.position.set(x, h / 2, z);
-  scene.add(mesh);
-  return mesh;
-}
-
-function buildShell(
-  scene: Scene,
-  plaster: Material,
-  frame: Material,
-  edge: Material,
-  glass: Material,
-) {
-  wall(scene, plaster, 0, WORLD.depth / 2, WORLD.width, 0.14);
-  wall(scene, plaster, WORLD.width / 2, 0, 0.14, WORLD.depth);
-  wall(scene, plaster, -WORLD.width / 2, 4, 0.14, 12);
-  wall(scene, plaster, 5.4, -WORLD.depth / 2, 17.2, 0.14);
-  wall(scene, plaster, 3.35, -6, 0.12, 8);
-  wall(scene, plaster, 5.3, CORNER.z1, 3.9, 0.12);
-  wall(scene, plaster, 11.5, CORNER.z1, 5, 0.12);
-
-  const glassWest = wall(scene, glass, CORNER.x0, -6, 0.05, 8, 2.15);
-  glassWest.position.y = 1.08;
-  const glassNorth = wall(scene, glass, -8.58, CORNER.z0, 10.85, 0.05, 2.15);
-  glassNorth.position.y = 1.08;
-  const glassSouth = wall(scene, glass, -8.58, CORNER.z1, 10.85, 0.05, 2.15);
-  glassSouth.position.y = 1.08;
-  const eastA = wall(scene, glass, CORNER.x1, -8.1, 0.05, 3.8, 2.15);
-  eastA.position.y = 1.08;
-  const eastB = wall(scene, glass, CORNER.x1, -3.3, 0.05, 2.6, 2.15);
-  eastB.position.y = 1.08;
-
-  framePost(scene, frame, edge, CORNER.x0, CORNER.z0);
-  framePost(scene, frame, edge, CORNER.x0, CORNER.z1);
-  framePost(scene, frame, edge, CORNER.x1, CORNER.z0);
-  framePost(scene, frame, edge, CORNER.x1, CORNER.z1);
-  framePost(scene, frame, edge, CORNER.x1, -6.2);
-  framePost(scene, frame, edge, CORNER.x1, -4.5);
-  beam(scene, frame, -8.58, CORNER.z0, 10.9, 0.08);
-  beam(scene, frame, -8.58, CORNER.z1, 10.9, 0.08);
-  beam(scene, frame, CORNER.x0, -6, 0.08, 8);
-  beam(scene, frame, CORNER.x1, -8.1, 0.08, 3.8);
-  beam(scene, frame, CORNER.x1, -3.3, 0.08, 2.6);
-}
-
-function framePost(scene: Scene, frame: Material, edge: Material, x: number, z: number) {
-  const post = new Mesh(new BoxGeometry(0.09, 2.2, 0.09), frame);
-  post.position.set(x, 1.1, z);
-  const line = new Mesh(new BoxGeometry(0.025, 2.2, 0.025), edge);
-  line.position.set(x + 0.045, 1.1, z + 0.045);
-  scene.add(post, line);
-}
-
-function beam(scene: Scene, mat: Material, x: number, z: number, w: number, d: number) {
-  const top = new Mesh(new BoxGeometry(w, 0.08, d), mat);
-  top.position.set(x, 2.16, z);
-  const bottom = new Mesh(new BoxGeometry(w, 0.06, d), mat);
-  bottom.position.set(x, 0.04, z);
-  scene.add(top, bottom);
-}
-
-function buildDesks(
-  scene: Scene,
-  plan: OfficePlan,
-  wood: Material,
-  woodDark: Material,
-  notebook: Material,
-) {
-  const topGeo = new BoxGeometry(1.35, 0.06, 0.68);
-  const legGeo = new BoxGeometry(0.06, 0.7, 0.06);
-  const bookGeo = new BoxGeometry(0.42, 0.03, 0.3);
-  for (const zone of [...plan.zones, ...plan.spares]) {
-    const desk = new Group();
-    desk.position.set(zone.desk.x, 0, zone.desk.z);
-    const top = new Mesh(topGeo, wood);
-    top.position.y = 0.74;
-    desk.add(top);
-    for (const [lx, lz] of [
-      [-0.58, -0.26],
-      [0.58, -0.26],
-      [-0.58, 0.26],
-      [0.58, 0.26],
-    ] as const) {
-      const leg = new Mesh(legGeo, woodDark);
-      leg.position.set(lx, 0.35, lz);
-      desk.add(leg);
-    }
-    const book = new Mesh(bookGeo, notebook);
-    book.position.set(0.15, 0.79, 0);
-    desk.add(book);
-    const seat = new Mesh(new BoxGeometry(0.42, 0.06, 0.42), woodDark);
-    seat.position.set(0, 0.46, 0.72);
-    const back = new Mesh(new BoxGeometry(0.42, 0.4, 0.06), woodDark);
-    back.position.set(0, 0.7, 0.9);
-    desk.add(seat, back);
-    scene.add(desk);
-  }
-}
-
-function buildDecor(
-  scene: Scene,
-  plan: OfficePlan,
-  mats: {
-    potMat: Material;
-    leafMat: Material;
-    leafMat2: Material;
-    cushionA: Material;
-    cushionB: Material;
-    paperMat: Material;
-    ink: Material;
-    counterMat: Material;
-    lanternMat: Material;
-    frameMat: Material;
-    wood: Material;
-  },
-) {
-  for (const [x, z, scale, alt] of [
-    [-12.85, -8.85, 1, false],
-    [13.15, -8.9, 1.1, true],
-    [-13.15, 9.15, 1.15, false],
-    [12.7, 9.05, 0.9, true],
-    [0.15, 3.55, 0.85, false],
-  ] as const) {
-    plant(scene, x, z, scale, alt ? mats.leafMat2 : mats.leafMat, mats.potMat);
-  }
-  plan.seats.forEach((seat, index) => {
-    const cushion = new Mesh(new CylinderGeometry(0.34, 0.38, 0.1, 10), index % 2 === 0 ? mats.cushionA : mats.cushionB);
-    cushion.position.set(seat.x, 0.05, seat.z);
-    scene.add(cushion);
-  });
-
-  const shoji = new Group();
-  shoji.position.set(-0.15, 0, 6.35);
-  shoji.scale.setScalar(0.72);
-  const stileL = new Mesh(new BoxGeometry(0.06, 1.55, 0.06), mats.frameMat);
-  stileL.position.set(-0.7, 0.78, 0);
-  const stileR = stileL.clone();
-  stileR.position.x = 0.7;
-  const paper = new Mesh(new PlaneGeometry(1.28, 1.35), mats.paperMat);
-  paper.position.y = 0.82;
-  const rail = new Mesh(new BoxGeometry(1.46, 0.05, 0.06), mats.frameMat);
-  rail.position.y = 1.52;
-  shoji.add(stileL, stileR, paper, rail);
-  scene.add(shoji);
-
-  const banner = new Group();
-  banner.position.set(-13.35, 0, 5.7);
-  const pole = new Mesh(new CylinderGeometry(0.035, 0.035, 1.9, 8), mats.frameMat);
-  pole.position.y = 0.95;
-  const flag = new Mesh(new PlaneGeometry(0.42, 1.35), mats.ink);
-  flag.position.set(0.24, 1.15, 0);
-  flag.rotation.y = Math.PI / 2;
-  const bloom = new Mesh(new CylinderGeometry(0.09, 0.09, 0.03, 8), mats.paperMat);
-  bloom.position.set(0.24, 1.35, 0);
-  bloom.rotation.z = Math.PI / 2;
-  banner.add(pole, flag, bloom);
-  scene.add(banner);
-
-  const counter = new Mesh(new BoxGeometry(3.2, 0.9, 0.7), mats.counterMat);
-  counter.position.set(7.2, 0.45, 8.35);
-  const kettle = new Mesh(new CylinderGeometry(0.12, 0.14, 0.22, 8), mats.frameMat);
-  kettle.position.set(6.3, 1.02, 8.35);
-  scene.add(counter, kettle);
-
-  for (const [x, z] of [
-    [-6.4, 7.4],
-    [5.6, 6.4],
-  ] as const) {
-    const stand = new Mesh(new CylinderGeometry(0.03, 0.03, 1.5, 6), mats.frameMat);
-    stand.position.set(x, 0.75, z);
-    const lamp = new Mesh(new IcosahedronGeometry(0.16, 0), mats.lanternMat);
-    lamp.position.set(x, 1.55, z);
-    scene.add(stand, lamp);
-  }
-
-  const shelf = new Mesh(new BoxGeometry(1.4, 0.08, 0.38), mats.wood);
-  shelf.position.set(4.35, 1.05, -8.55);
-  scene.add(shelf);
-  for (let i = 0; i < 3; i++) {
-    const figure = createBot(["#5c5348", "#3e4a55", "#5a3e48"][i]!, "none").group;
-    figure.scale.setScalar(0.32);
-    figure.position.set(3.9 + i * 0.38, 1.09, -8.55);
-    figure.rotation.y = 0.4;
-    scene.add(figure);
-  }
-}
-
-function plant(scene: Scene, x: number, z: number, scale: number, leaf: Material, potMat: Material) {
-  const pot = new Mesh(new CylinderGeometry(0.16 * scale, 0.12 * scale, 0.22 * scale, 8), potMat);
-  pot.position.set(x, 0.11 * scale, z);
-  const foliage = new Mesh(new IcosahedronGeometry(0.26 * scale, 0), leaf);
-  foliage.position.set(x, 0.42 * scale, z);
-  const side = new Mesh(new IcosahedronGeometry(0.16 * scale, 0), leaf);
-  side.position.set(x + 0.12 * scale, 0.32 * scale, z + 0.05);
-  scene.add(pot, foliage, side);
-}
-
-function makeScreen(renderer: WebGLRenderer): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; tex: Texture; mesh: Mesh } {
+function makeScreen(renderer: WebGLRenderer): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; tex: CanvasTexture; mesh: Mesh } {
   const canvas = document.createElement("canvas");
   canvas.width = 1024;
   canvas.height = 640;
@@ -925,21 +663,3 @@ function placeScreen(scene: Scene, mesh: Mesh, x: number, y: number, z: number, 
   scene.add(bezel, mesh);
 }
 
-function buildRacks(scene: Scene, rackMat: Material): Mesh[] {
-  const leds: Mesh[] = [];
-  const ledGeo = new BoxGeometry(0.07, 0.07, 0.03);
-  for (const z of [7.15, 8.55]) {
-    const rack = new Mesh(new BoxGeometry(0.78, 1.7, 0.48), rackMat);
-    rack.position.set(4.15, 0.85, z);
-    scene.add(rack);
-    for (let row = 0; row < 6; row++) {
-      for (let col = 0; col < 4; col++) {
-        const led = new Mesh(ledGeo, new MeshBasicMaterial({ color: 0x1a3326 }));
-        led.position.set(3.82 + col * 0.16, 0.32 + row * 0.22, z + 0.26);
-        scene.add(led);
-        leds.push(led);
-      }
-    }
-  }
-  return leds;
-}
