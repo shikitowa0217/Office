@@ -147,6 +147,9 @@ A quiet idle office does not warn. A brand-new deploy does not warn before the f
 - `handoffTo` sends a `working` or `waiting` bot to that person's desk, carrying a folder. A handoff to TOWA ends in her glass office.
 - Name tags are small. Hover or tap shows the full name, department, and current line.
 - Very dark profile colors are drawn as matte charcoal (`#2c2c2c`) with a light outline so they stay visible. TOWA's `#1a1a1a` uses that treatment.
+- The floor is furnished: oak desks with monitors, keyboards and task chairs, a walnut desk and bookshelf in the glass office, a meeting table in the research room, floor cushions, a sofa and a rug in the lounge, and a kitchen island in the break area. Finishes differ by room (carpet tiles, broadloom, polished concrete, oak planks, porcelain tiles) and are painted procedurally, so there are no image assets to load.
+- A desk monitor lights up only while a bot is working at that desk.
+- Lighting is physically based: a high sun casts soft shadows, windows glow with daylight, floor lamps add warm light, and a room environment gives glass and metal their reflections. Static scenery is baked into one mesh per material, so the furnished floor stays at a few hundred draw calls.
 - The renderer uses the device pixel ratio and does not lower it. If the frame rate stays under 45, bloom is removed. Bloom is the only post effect.
 - **Simulate Work** (or `?simulate=1`) runs a busy day in the browser only. It is labeled **Simulation** and is never written to the Durable Object. Spare desks can be filled by placeholders named **Demo**.
 
