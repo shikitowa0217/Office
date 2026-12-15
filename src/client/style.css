@@ -1,5 +1,5 @@
 :root {
-  color-scheme: dark;
+  color-scheme: light;
   --ink: rgba(232, 226, 214, 0.78);
   --muted: rgba(232, 226, 214, 0.5);
   --panel: rgba(20, 18, 16, 0.72);
@@ -12,7 +12,7 @@ html, body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: #141311;
+  background: #cfe5f4;
   color: var(--ink);
   font-family: "Noto Sans", "Segoe UI", sans-serif;
 }
@@ -37,8 +37,8 @@ html, body {
 .nametag {
   pointer-events: auto;
   border: 0;
-  background: rgba(18, 16, 14, 0.28);
-  color: rgba(232, 226, 214, 0.58);
+  background: rgba(30, 26, 34, 0.55);
+  color: rgba(250, 244, 248, 0.92);
   font: 600 11px/1.35 "Noto Sans", sans-serif;
   letter-spacing: 0.02em;
   padding: 1px 5px;
@@ -136,8 +136,9 @@ html, body {
   top: 0.55rem;
   right: 0.55rem;
   z-index: 4;
-  background: transparent;
-  color: rgba(230, 224, 210, 0.46);
+  background: rgba(30, 26, 34, 0.45);
+  border-radius: 999px;
+  color: rgba(250, 244, 248, 0.85);
   border: 0;
   font: 12px/1 "Noto Sans", sans-serif;
   cursor: pointer;
@@ -180,6 +181,31 @@ html, body {
   background: rgba(28, 24, 18, 0.82);
 }
 
+#floors {
+  position: fixed;
+  right: 0.55rem;
+  bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  z-index: 4;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: rgba(30, 26, 34, 0.72);
+  border-radius: 999px;
+}
+
+#floors button {
+  font: 600 12px/1 "Noto Sans", sans-serif;
+  color: rgba(250, 244, 248, 0.75);
+  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  padding: 0.42rem 0.7rem;
+  cursor: pointer;
+}
+
+#floors button.shown { color: #ffd3de; }
+#floors button[aria-pressed="true"] { background: #e48aa2; color: #2a1d24; }
+
 button:focus-visible { outline: 2px solid #c8bba6; outline-offset: 2px; }
 
 @media (pointer: coarse) {
@@ -187,6 +213,8 @@ button:focus-visible { outline: 2px solid #c8bba6; outline-offset: 2px; }
 }
 
 @media (max-width: 720px) {
+  #simulate { left: 0.55rem; transform: none; }
+  .sim-flag { left: 0.55rem; transform: none; }
   #feed { display: none; max-height: 32vh; }
   #feed.open { display: block; }
   #feed-toggle {

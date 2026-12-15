@@ -1,8 +1,14 @@
 import { effectiveState } from "../shared/feed";
 import type { BotSnapshot, TeamMember } from "../shared/types";
-import { inwardFacing, lookAt, type OfficePlan, type Point } from "./layout";
+import { lookAt, type Level, type OfficePlan, type Point, type Seat, type Zone } from "./layout";
 
-export type GoalPose = "lounge" | "work" | "stand" | "error";
+/**
+ * lounge: sitting on the sofa or a lounge chair.
+ * work: seated at a desk, typing on the laptop (with the odd stretch).
+ * sit: seated at a desk, hands still (waiting).
+ * stand / error: on their feet.
+ */
+export type GoalPose = "lounge" | "work" | "sit" | "stand" | "error";
 
 export interface VisualBot {
   id: string;
@@ -11,20 +17,27 @@ export interface VisualBot {
   color: string;
   accessory: string;
   pose: GoalPose;
+  level: Level;
   x: number;
   z: number;
+  /** Nav node next to this spot. */
+  node: string;
   facing: number;
   carry: boolean;
   detail: string;
 }
 
-function place(
+type Member = Pick<TeamMember, "id" | "name" | "department" | "color" | "accessory">;
+
+export function place(
   point: Point,
+  level: Level,
+  node: string,
   pose: GoalPose,
   facing: number,
   carry: boolean,
   detail: string,
-  member: Pick<TeamMember, "id" | "name" | "department" | "color" | "accessory">,
+  member: Member,
 ): VisualBot {
   return {
     id: member.id,
@@ -33,12 +46,29 @@ function place(
     color: member.color,
     accessory: member.accessory,
     pose,
+    level,
     x: point.x,
     z: point.z,
+    node,
     facing,
     carry,
     detail,
   };
+}
+
+export function atSeat(seat: Seat, detail: string, member: Member): VisualBot {
+  return place(seat, seat.level, seat.node, "lounge", seat.facing, false, detail, member);
+}
+
+export function atDesk(zone: Zone, pose: GoalPose, detail: string, member: Member): VisualBot {
+  if (pose === "error" || pose === "stand") {
+    return place(zone.stand, zone.level, zone.node, pose, lookAt(zone.stand, zone.laptop), false, detail, member);
+  }
+  return place(zone.seat, zone.level, zone.node, pose, zone.facing, false, detail, member);
+}
+
+export function visiting(target: Zone, detail: string, member: Member): VisualBot {
+  return place(target.visitor, target.level, target.node, "stand", lookAt(target.visitor, target.seat), true, detail, member);
 }
 
 export function present(input: {
@@ -50,32 +80,19 @@ export function present(input: {
   return input.team.map((member, index) => {
     const snap = input.bots[member.id];
     const zone = input.plan.zoneById.get(member.id);
-    const seat = input.plan.seats[index % input.plan.seats.length] ?? input.plan.seats[0]!;
-    const lounge = () =>
-      place(seat, "lounge", inwardFacing(seat), false, "", member);
+    const seat = input.plan.seats[index % input.plan.seats.length]!;
 
-    if (!snap || !zone) return lounge();
+    if (!snap || !zone) return atSeat(seat, "", member);
     const eff = effectiveState(snap.state, snap.updatedAt, input.now);
-    if (eff === "idle") return lounge();
+    if (eff === "idle") return atSeat(seat, "", member);
 
     const detail = [eff, snap.text, snap.task].filter((part) => part && part.length > 0).join(" · ");
-    if ((eff === "working" || eff === "waiting") && snap.handoffTo) {
+    if ((eff === "working" || eff === "waiting") && snap.handoffTo && snap.handoffTo !== member.id) {
       const target = input.plan.zoneById.get(snap.handoffTo);
-      if (target) {
-        return place(
-          target.visitor,
-          "stand",
-          lookAt(target.visitor, target.desk),
-          true,
-          detail,
-          member,
-        );
-      }
+      if (target) return visiting(target, detail, member);
     }
-    if (eff === "done") {
-      return place(seat, "lounge", inwardFacing(seat), false, detail, member);
-    }
-    const pose: GoalPose = eff === "working" ? "work" : eff === "error" ? "error" : "stand";
-    return place(zone.stand, pose, zone.facing, false, detail, member);
+    if (eff === "done") return atSeat(seat, detail, member);
+    const pose: GoalPose = eff === "working" ? "work" : eff === "error" ? "error" : "sit";
+    return atDesk(zone, pose, detail, member);
   });
 }

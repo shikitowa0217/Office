@@ -1,10 +1,10 @@
 # Office
 
-A live 3D floor for Grok bots. The page shows only status and usage those bots push. An empty lounge and a wall that says **No data yet** is the normal state.
+A live 3D two-storey house for Grok bots. The page shows only status and usage those bots push. TOWA resting on the living-room sofa and a TV that says **No data yet** is the normal state.
 
-TOWA (T.O.W.A, Task Orchestration & Workflow Agent) is the first person on the floor: matte charcoal, a light outline, a clipboard, and a glass corner office. Her department is lettered into the carpet as `TOWA · Удирдлага`.
+TOWA (T.O.W.A, Task Orchestration & Workflow Agent) is the first person in the house: matte charcoal, a light outline, a clipboard. Her place is the desk under the window in bedroom 3 upstairs. Her department is lettered into the pink rug in that room as `TOWA · Удирдлага`. When she works she climbs the stairs, sits down at the desk and types on her laptop, with the odd pause to think or stretch.
 
-The site is a Cloudflare Worker. One Durable Object stores status. Vite builds the Three.js floor, and the same Worker serves it. A cron trigger runs every five minutes as a heartbeat.
+The site is a Cloudflare Worker. One Durable Object stores status. Vite builds the Three.js house, and the same Worker serves it. A cron trigger runs every five minutes as a heartbeat.
 
 ## Deploy
 
@@ -63,7 +63,7 @@ Content-Type: application/json
 | `state` | yes | `working`, `waiting`, `error`, `done`, or `idle` |
 | `text` | yes | Max 80 characters. Keep it short and generic. No private details. |
 | `task` | no | Max 80 characters |
-| `handoffTo` | no | Another bot id. The bot walks to that person's desk. `towa` is the glass office. |
+| `handoffTo` | no | Another bot id. The bot walks to that person's desk. `towa` is her bedroom desk. |
 
 `text`, `task`, and ids are plain text. Longer lines are rejected with `400`. Unknown bots are rejected with `400`. A bad or missing bearer token is `401`.
 
@@ -138,18 +138,32 @@ Cookie: office_session=...
 
 A quiet idle office does not warn. A brand-new deploy does not warn before the first cron run.
 
-## The floor
+## The house
 
-- Idle and `done` bots sit in the lounge. They do not bob. Name tags stay pinned.
-- `working` bots walk to their desk and work there.
-- `waiting` bots stand at their desk.
-- `error` bots stand at their desk.
-- `handoffTo` sends a `working` or `waiting` bot to that person's desk, carrying a folder. A handoff to TOWA ends in her glass office.
-- Name tags are small. Hover or tap shows the full name, department, and current line.
+The house follows the two-storey plan: 8 m wide, 10 m deep, about 80 m² per floor.
+
+- **Ground floor:** living room (sofa, armchairs, TV), kitchen, dining table, study, bath, entry hall, and the stairs.
+- **Upper floor:** bedroom 2, bedroom 3 (TOWA's room, with her desk, bed and poster), master bedroom, walk-in closet, bath, hall, and the balcony.
+- The garden has a lawn, a stepping-stone path, hedges and cherry trees. Petals drift down unless the viewer prefers reduced motion.
+
+How bots move:
+
+- Idle and `done` bots sit on the living-room sofa and armchairs, then on the balcony chairs.
+- `working` bots walk to their desk, climbing the stairs if it is upstairs, sit down and type on the laptop. Every so often they stop to think or stretch.
+- `waiting` bots sit at their desk with their hands still.
+- `error` bots stand beside their chair.
+- `handoffTo` sends a `working` or `waiting` bot to stand next to that person's desk, carrying a folder. A handoff to TOWA ends in bedroom 3.
+- Bots walk through doorways and use the stairs. They never walk through walls.
+
+What you see:
+
+- The outer walls facing the camera are cut low, like a dollhouse, so the rooms stay visible.
+- The floor buttons at the bottom right pick the storey: **Авто** follows TOWA, **1 давхар** shows the ground floor only, **2 давхар** shows the whole house with the upper floor on top. Until you move the camera yourself, it glides to the storey on show.
+- A laptop lights up only while a bot is working at it. TOWA's laptop shows a scrolling editor, her current status line and the newest feed lines.
+- The living-room TV shows the weekly usage. The framed map in the living room marks Ulaanbaatar.
+- Name tags are small. Hover or tap shows the full name, department, and current line. Tags of bots downstairs are hidden while the upper floor covers them.
 - Very dark profile colors are drawn as matte charcoal (`#2c2c2c`) with a light outline so they stay visible. TOWA's `#1a1a1a` uses that treatment.
-- The floor is furnished: oak desks with monitors, keyboards and task chairs, a walnut desk and bookshelf in the glass office, a meeting table in the research room, floor cushions, a sofa and a rug in the lounge, and a kitchen island in the break area. Finishes differ by room (carpet tiles, broadloom, polished concrete, oak planks, porcelain tiles) and are painted procedurally, so there are no image assets to load.
-- A desk monitor lights up only while a bot is working at that desk.
-- Lighting is physically based: a high sun casts soft shadows, windows glow with daylight, floor lamps add warm light, and a room environment gives glass and metal their reflections. Static scenery is baked into one mesh per material, so the furnished floor stays at a few hundred draw calls.
+- All textures (oak planks, tiles, lawn, rugs, the poster) are painted procedurally, so there are no image assets to load. Static scenery is baked into one mesh per material and storey.
 - The renderer uses the device pixel ratio and does not lower it. If the frame rate stays under 45, bloom is removed. Bloom is the only post effect.
 - **Simulate Work** (or `?simulate=1`) runs a busy day in the browser only. It is labeled **Simulation** and is never written to the Durable Object. Spare desks can be filled by placeholders named **Demo**.
 
@@ -175,7 +189,7 @@ Edit `public/team.json` and append one object. No other file needs to change.
 | `color` | `#RRGGBB` profile color, drawn matte. |
 | `accessory` | `clipboard`, `headset`, `folder`, `mug`, or `none`. Anything else is ignored. |
 
-The first entry keeps the glass corner office. Each later entry takes the next spare desk and letters its department into that zone. Four unlabeled spare desks are always laid out for bots who are not on the list yet. If you add more people than those four, more desks are added on the open floor.
+The first entry keeps TOWA's desk in bedroom 3. Later entries take the spare stations in this order: the desk in bedroom 2, the study desk, then the four places at the dining table. The two desks letter their department into a rug beside them; dining places show it on the name tag only. The house has room for seven people with a station. Anyone after that stays in the living room.
 
 Redeploy with the same command:
 
@@ -191,14 +205,14 @@ Then push status with the new id:
 
 ## Screenshots
 
-Local checks live in `docs/screenshots/`: the login form, the idle floor, the same idle floor one second later, TOWA at her desk, the usage wall, a simulation, and a phone-sized viewport.
+Local checks live in `docs/screenshots/`: the login form, the idle house, the same idle house one second later, TOWA at her bedroom desk, the usage TV, a simulation, and a phone-sized viewport.
 
 ## Assumptions
 
 - One shared `OFFICE_PASSWORD` signs human sessions and authorizes bot writes.
-- The first `team.json` entry is the glass-corner lead. TOWA stays first.
-- `done` returns a bot to the lounge. The feed still shows the done line.
+- The first `team.json` entry is the lead and keeps the bedroom 3 desk. TOWA stays first.
+- `done` returns a bot to the living room. The feed still shows the done line.
 - Status and usage clocks are the Worker clock at the moment of the push.
 - The usage wall formats `resetsAt` in the viewer's local timezone.
-- Room shells (lounge, break room, research, glass office) are part of the scene. Desks, carpet names, colors, and accessories come from `team.json`.
-- Decorative screens show real usage and real status lines when those exist, and **No data yet** / **awaiting status** when they do not. The map outline is ambient art, not a live feed.
+- The house, its rooms and its furniture are part of the scene. Who sits at which station, rug names, colors, and accessories come from `team.json`.
+- Screens show real usage and real status lines when those exist, and **No data yet** / **awaiting status** when they do not. The code on TOWA's laptop and the map are ambient art, not a live feed.
