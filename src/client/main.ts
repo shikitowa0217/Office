@@ -2,7 +2,7 @@ import "@fontsource/noto-sans/400.css";
 import "@fontsource/noto-sans/600.css";
 import "./style.css";
 import { layoutTeam } from "./layout";
-import { createOffice } from "./office";
+import { createOffice, type FloorView } from "./office";
 import { createSimulation } from "./sim";
 import { present } from "./visual";
 import type { OfficeSnapshot } from "../shared/types";
@@ -22,6 +22,11 @@ app.innerHTML = `
   <button id="logout" type="button">Log out</button>
   <p id="sim-flag" class="sim-flag" hidden>Simulation</p>
   <button id="simulate" type="button" aria-pressed="false">Simulate Work</button>
+  <div id="floors" role="group" aria-label="Давхар">
+    <button type="button" data-floor="auto" aria-pressed="true">Авто</button>
+    <button type="button" data-floor="0" aria-pressed="false">1 давхар</button>
+    <button type="button" data-floor="1" aria-pressed="false">2 давхар</button>
+  </div>
 `;
 
 const view = document.querySelector<HTMLElement>("#view")!;
@@ -33,6 +38,7 @@ const feedToggle = document.querySelector<HTMLButtonElement>("#feed-toggle")!;
 const logout = document.querySelector<HTMLButtonElement>("#logout")!;
 const simFlag = document.querySelector<HTMLElement>("#sim-flag")!;
 const simulate = document.querySelector<HTMLButtonElement>("#simulate")!;
+const floorButtons = [...document.querySelectorAll<HTMLButtonElement>("#floors button")];
 
 function showWarning(text: string | null) {
   if (!text) {
@@ -127,6 +133,26 @@ async function main(): Promise<void> {
   }
 
   simulate.addEventListener("click", () => setSim(sim.toggle()));
+  let floorChoice: FloorView = "auto";
+  let shownNow = 1;
+  const markFloors = (shown: number) => {
+    shownNow = shown;
+    for (const button of floorButtons) {
+      const value = button.dataset.floor;
+      const active = floorChoice === "auto" ? value === "auto" : value === String(floorChoice);
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+      button.classList.toggle("shown", value === String(shown));
+    }
+  };
+  for (const button of floorButtons) {
+    button.addEventListener("click", () => {
+      const value = button.dataset.floor;
+      floorChoice = value === "0" ? 0 : value === "1" ? 1 : "auto";
+      office.setFloorView(floorChoice);
+      markFloors(shownNow);
+    });
+  }
+  office.onFloorChange(markFloors);
   feedToggle.addEventListener("click", () => {
     const open = feed.classList.toggle("open");
     feedToggle.setAttribute("aria-expanded", open ? "true" : "false");

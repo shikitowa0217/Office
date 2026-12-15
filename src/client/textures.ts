@@ -7,7 +7,6 @@ import {
   SRGBColorSpace,
   type WebGLRenderer,
 } from "three";
-import { WORLD, type OfficePlan } from "./layout";
 
 /** Deterministic PRNG so every visit paints the same floor. */
 export function seeded(seed: number): () => number {
@@ -159,310 +158,201 @@ export function monitorTexture(renderer: WebGLRenderer): CanvasTexture {
 }
 
 /* ------------------------------------------------------------------ */
-/* Floor                                                               */
+/* House surfaces (repeating, one texture tile per `metres`)           */
 /* ------------------------------------------------------------------ */
 
-interface Rect {
-  x0: number;
-  z0: number;
-  x1: number;
-  z1: number;
+function repeating(tex: CanvasTexture): CanvasTexture {
+  tex.wrapS = RepeatWrapping;
+  tex.wrapT = RepeatWrapping;
+  return tex;
 }
 
-/** Material zones on the floor, in world metres. Rooms are fixed parts of the shell. */
-export const FLOOR_ZONES = {
-  corner: { x0: -14, z0: -10, x1: -3.15, z1: -2 },
-  research: { x0: 3.35, z0: -10, x1: 14, z1: -2 },
-  lounge: { x0: -14, z0: 4.6, x1: 3.35, z1: 10 },
-  kitchen: { x0: 3.35, z0: 4.6, x1: 14, z1: 10 },
-} satisfies Record<string, Rect>;
-
-export function worldToCanvas(x: number, z: number, texW: number, texH: number): [number, number] {
-  return [((x + WORLD.width / 2) / WORLD.width) * texW, ((z + WORLD.depth / 2) / WORLD.depth) * texH];
-}
-
-class FloorPainter {
-  readonly ppm: number;
-  constructor(
-    readonly ctx: CanvasRenderingContext2D,
-    readonly w: number,
-    readonly h: number,
-  ) {
-    this.ppm = w / WORLD.width;
-  }
-
-  px(x: number, z: number): [number, number] {
-    return worldToCanvas(x, z, this.w, this.h);
-  }
-
-  clip(rect: Rect, draw: (x0: number, y0: number, x1: number, y1: number) => void) {
-    const [x0, y0] = this.px(rect.x0, rect.z0);
-    const [x1, y1] = this.px(rect.x1, rect.z1);
-    this.ctx.save();
-    this.ctx.beginPath();
-    this.ctx.rect(x0, y0, x1 - x0, y1 - y0);
-    this.ctx.clip();
-    draw(x0, y0, x1, y1);
-    this.ctx.restore();
-  }
-}
-
-/** Open-office carpet tiles, laid quarter-turn so neighbours catch light differently. */
-function paintCarpetTiles(p: FloorPainter, rect: Rect, rand: () => number) {
-  const { ctx } = p;
-  p.clip(rect, (x0, y0, x1, y1) => {
-    const tile = 0.6 * p.ppm;
-    const ox = p.px(-14, -10);
-    for (let y = ox[1]; y < y1; y += tile) {
-      for (let x = ox[0]; x < x1; x += tile) {
-        if (x + tile < x0 || y + tile < y0) continue;
-        const ix = Math.round((x - ox[0]) / tile);
-        const iy = Math.round((y - ox[1]) / tile);
-        const turn = (ix + iy) % 2 === 0;
-        ctx.fillStyle = shade("#5e5f5d", (turn ? 0.006 : -0.006) + (rand() - 0.5) * 0.02);
-        ctx.fillRect(x, y, tile, tile);
-        ctx.strokeStyle = "rgba(0,0,0,0.035)";
-        ctx.lineWidth = 1;
-        const step = 4;
+/** Light oak planks, 2 m square tile: staggered boards with per-board tone and grain. */
+export function plankTexture(renderer: WebGLRenderer, base: string, seed: number): CanvasTexture {
+  const size = 1024;
+  const { canvas, ctx } = makeCanvas(size, size);
+  const rand = seeded(seed);
+  const ppm = size / 2;
+  const board = 0.16 * ppm;
+  for (let row = 0; row * board < size; row++) {
+    const y = row * board;
+    let x = -rand() * 1.2 * ppm;
+    while (x < size) {
+      const len = (0.9 + rand() * 0.9) * ppm;
+      const tone = shade(base, (rand() - 0.5) * 0.16);
+      ctx.fillStyle = tone;
+      ctx.fillRect(x, y, len, board);
+      if (x + len > size) {
+        ctx.fillRect(x - size, y, len, board);
+      }
+      ctx.strokeStyle = "rgba(90,60,30,0.10)";
+      ctx.lineWidth = 1;
+      for (let g = 0; g < 4; g++) {
+        const gy = y + rand() * board;
         ctx.beginPath();
-        for (let s = step; s < tile; s += step) {
-          if (turn) {
-            ctx.moveTo(x + s, y);
-            ctx.lineTo(x + s, y + tile);
-          } else {
-            ctx.moveTo(x, y + s);
-            ctx.lineTo(x + tile, y + s);
-          }
-        }
+        ctx.moveTo(x, gy);
+        ctx.bezierCurveTo(x + len * 0.3, gy + (rand() - 0.5) * 4, x + len * 0.7, gy + (rand() - 0.5) * 4, x + len, gy);
         ctx.stroke();
-        ctx.strokeStyle = "rgba(0,0,0,0.07)";
-        ctx.strokeRect(x + 0.5, y + 0.5, tile - 1, tile - 1);
       }
+      ctx.fillStyle = "rgba(60,38,18,0.35)";
+      ctx.fillRect(((x % size) + size) % size, y, 1.5, board);
+      x += len;
     }
-    ctx.fillStyle = noisePattern(ctx, 11, 128, 0.09);
-    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-  });
+    ctx.fillStyle = "rgba(60,38,18,0.28)";
+    ctx.fillRect(0, y, size, 1.2);
+  }
+  ctx.fillStyle = noisePattern(ctx, seed + 3, 96, 0.04);
+  ctx.fillRect(0, 0, size, size);
+  return repeating(canvasTexture(canvas, renderer));
 }
 
-/** Broadloom wool carpet for the lead's glass office, with a rug under the desk. */
-function paintBroadloom(p: FloorPainter, rect: Rect) {
-  const { ctx } = p;
-  p.clip(rect, (x0, y0, x1, y1) => {
-    ctx.fillStyle = "#4a4540";
-    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-    ctx.fillStyle = noisePattern(ctx, 23, 96, 0.12);
-    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-    const [rx0, ry0] = p.px(-10.6, -9.35);
-    const [rx1, ry1] = p.px(-6.6, -6.25);
-    ctx.fillStyle = "#6e6355";
-    ctx.fillRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
-    ctx.strokeStyle = "#544a40";
-    ctx.lineWidth = 0.12 * p.ppm;
-    ctx.strokeRect(rx0 + 0.18 * p.ppm, ry0 + 0.18 * p.ppm, rx1 - rx0 - 0.36 * p.ppm, ry1 - ry0 - 0.36 * p.ppm);
-    ctx.fillStyle = noisePattern(ctx, 29, 64, 0.1);
-    ctx.fillRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
-  });
+/** Square tiles with grout, `tiles` per texture tile. */
+export function tileTexture(renderer: WebGLRenderer, base: string, grout: string, tiles: number, seed: number): CanvasTexture {
+  const size = 512;
+  const { canvas, ctx } = makeCanvas(size, size);
+  const rand = seeded(seed);
+  const t = size / tiles;
+  ctx.fillStyle = grout;
+  ctx.fillRect(0, 0, size, size);
+  for (let y = 0; y < tiles; y++) {
+    for (let x = 0; x < tiles; x++) {
+      ctx.fillStyle = shade(base, (rand() - 0.5) * 0.05);
+      ctx.fillRect(x * t + 2, y * t + 2, t - 4, t - 4);
+    }
+  }
+  ctx.fillStyle = noisePattern(ctx, seed + 5, 128, 0.04);
+  ctx.fillRect(0, 0, size, size);
+  return repeating(canvasTexture(canvas, renderer));
 }
 
-/** Polished concrete with soft mottling and saw-cut joints. */
-function paintConcrete(p: FloorPainter, rect: Rect, rand: () => number) {
-  const { ctx } = p;
-  p.clip(rect, (x0, y0, x1, y1) => {
-    ctx.fillStyle = "#8b8881";
-    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-    for (let i = 0; i < 90; i++) {
-      const x = x0 + rand() * (x1 - x0);
-      const y = y0 + rand() * (y1 - y0);
-      const r = (0.4 + rand() * 1.4) * p.ppm;
-      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-      const dark = rand() < 0.5;
-      g.addColorStop(0, dark ? "rgba(60,55,50,0.10)" : "rgba(255,250,240,0.07)");
-      g.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = g;
-      ctx.fillRect(x - r, y - r, r * 2, r * 2);
-    }
-    ctx.fillStyle = noisePattern(ctx, 31, 128, 0.07);
-    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-    ctx.strokeStyle = "rgba(40,36,32,0.35)";
-    ctx.lineWidth = 1.5;
-    for (let x = rect.x0 + 2.65; x < rect.x1; x += 2.65) {
-      const [cx] = p.px(x, 0);
-      ctx.beginPath();
-      ctx.moveTo(cx, y0);
-      ctx.lineTo(cx, y1);
-      ctx.stroke();
-    }
-    for (let z = rect.z0 + 2.65; z < rect.z1; z += 2.65) {
-      const [, cy] = p.px(0, z);
-      ctx.beginPath();
-      ctx.moveTo(x0, cy);
-      ctx.lineTo(x1, cy);
-      ctx.stroke();
-    }
-  });
-}
-
-/** Oak plank floor: staggered boards with per-board tone and grain. */
-function paintOak(p: FloorPainter, rect: Rect, rand: () => number) {
-  const { ctx } = p;
-  p.clip(rect, (x0, y0, x1, y1) => {
-    const board = 0.19 * p.ppm;
-    for (let y = y0; y < y1; y += board) {
-      let x = x0 - rand() * 2 * p.ppm;
-      while (x < x1) {
-        const len = (1.1 + rand() * 1.3) * p.ppm;
-        ctx.fillStyle = shade("#8a6a4a", (rand() - 0.5) * 0.22);
-        ctx.fillRect(x, y, len, board);
-        ctx.strokeStyle = "rgba(50,30,15,0.10)";
-        ctx.lineWidth = 1;
-        for (let g = 0; g < 4; g++) {
-          const gy = y + rand() * board;
-          ctx.beginPath();
-          ctx.moveTo(x, gy);
-          ctx.bezierCurveTo(x + len * 0.3, gy + (rand() - 0.5) * 4, x + len * 0.7, gy + (rand() - 0.5) * 4, x + len, gy);
-          ctx.stroke();
-        }
-        ctx.fillStyle = "rgba(30,18,8,0.45)";
-        ctx.fillRect(x, y, 1.5, board);
-        x += len;
-      }
-      ctx.fillStyle = "rgba(30,18,8,0.35)";
-      ctx.fillRect(x0, y, x1 - x0, 1.2);
-    }
-    ctx.fillStyle = noisePattern(ctx, 41, 96, 0.05);
-    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-  });
-}
-
-/** Round woven rug in the lounge. The roughness pass reads the same shape. */
-const LOUNGE_RUG = { x: -7.25, z: 7.75, rx: 3.55, rz: 1.95 };
-
-function paintLoungeRug(p: FloorPainter) {
-  const { ctx } = p;
-  const [cx, cy] = p.px(LOUNGE_RUG.x, LOUNGE_RUG.z);
-  const rx = LOUNGE_RUG.rx * p.ppm;
-  const ry = LOUNGE_RUG.rz * p.ppm;
-  ctx.save();
-  ctx.beginPath();
-  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
-  ctx.clip();
-  ctx.fillStyle = "#7d6a58";
-  ctx.fillRect(cx - rx, cy - ry, rx * 2, ry * 2);
-  for (let i = 1; i <= 3; i++) {
-    ctx.strokeStyle = i % 2 ? "rgba(52,44,38,0.55)" : "rgba(220,205,180,0.25)";
-    ctx.lineWidth = 0.06 * p.ppm;
+/** Lawn: mottled greens with short blades, 4 m tile. */
+export function grassTexture(renderer: WebGLRenderer): CanvasTexture {
+  const size = 512;
+  const { canvas, ctx } = makeCanvas(size, size);
+  const rand = seeded(0x9a55);
+  ctx.fillStyle = "#7fae5a";
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 60; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 20 + rand() * 60;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const tone = rand() < 0.5 ? "rgba(70,120,50,0.10)" : "rgba(170,205,110,0.09)";
+    g.addColorStop(0, tone);
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = g;
+    for (const ox of [-size, 0, size]) for (const oy of [-size, 0, size]) ctx.fillRect(x - r + ox, y - r + oy, r * 2, r * 2);
+  }
+  for (let i = 0; i < 5000; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    ctx.strokeStyle = rand() < 0.5 ? "rgba(60,105,40,0.35)" : "rgba(190,220,140,0.3)";
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.ellipse(cx, cy, rx - i * 0.22 * p.ppm, ry - i * 0.22 * p.ppm, 0, 0, Math.PI * 2);
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (rand() - 0.5) * 3, y - 3 - rand() * 4);
     ctx.stroke();
   }
-  ctx.fillStyle = noisePattern(ctx, 53, 64, 0.14);
-  ctx.fillRect(cx - rx, cy - ry, rx * 2, ry * 2);
-  ctx.restore();
+  return repeating(canvasTexture(canvas, renderer));
 }
 
-/** Large-format porcelain tiles in the kitchen. */
-function paintTiles(p: FloorPainter, rect: Rect, rand: () => number) {
-  const { ctx } = p;
-  p.clip(rect, (x0, y0, x1, y1) => {
-    const tile = 0.6 * p.ppm;
-    for (let y = y0; y < y1; y += tile) {
-      for (let x = x0; x < x1; x += tile) {
-        ctx.fillStyle = shade("#a39f97", (rand() - 0.5) * 0.05);
-        ctx.fillRect(x, y, tile, tile);
-      }
-    }
-    ctx.fillStyle = noisePattern(ctx, 61, 128, 0.05);
-    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-    ctx.strokeStyle = "rgba(70,66,60,0.55)";
-    ctx.lineWidth = 2;
-    for (let x = x0; x < x1; x += tile) {
-      ctx.beginPath();
-      ctx.moveTo(x, y0);
-      ctx.lineTo(x, y1);
-      ctx.stroke();
-    }
-    for (let y = y0; y < y1; y += tile) {
-      ctx.beginPath();
-      ctx.moveTo(x0, y);
-      ctx.lineTo(x1, y);
-      ctx.stroke();
-    }
-  });
-}
-
-function paintLabels(p: FloorPainter, plan: OfficePlan) {
-  const { ctx } = p;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  for (const zone of plan.zones) {
-    if (!zone.label || !zone.labelAt) continue;
-    const [cx, cy] = p.px(zone.labelAt.x, zone.labelAt.z);
-    const maxPx = (Math.min(zone.x1 - zone.x0, 12) / WORLD.width) * p.w * 0.82;
-    let size = 168;
+/** Woven rug with a border; the department name is lettered across it. */
+export function rugTexture(renderer: WebGLRenderer, w: number, d: number, base: string, edge: string, label: string | null): CanvasTexture {
+  const ppm = 256;
+  const cw = Math.round(w * ppm);
+  const ch = Math.round(d * ppm);
+  const { canvas, ctx } = makeCanvas(cw, ch);
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, cw, ch);
+  ctx.strokeStyle = edge;
+  ctx.lineWidth = 0.07 * ppm;
+  ctx.strokeRect(0.12 * ppm, 0.12 * ppm, cw - 0.24 * ppm, ch - 0.24 * ppm);
+  ctx.lineWidth = 0.02 * ppm;
+  ctx.strokeRect(0.24 * ppm, 0.24 * ppm, cw - 0.48 * ppm, ch - 0.48 * ppm);
+  ctx.fillStyle = noisePattern(ctx, 71, 64, 0.12);
+  ctx.fillRect(0, 0, cw, ch);
+  if (label) {
+    const maxW = cw - 0.7 * ppm;
+    let size = Math.round(ch * 0.32);
     ctx.font = `600 ${size}px "Noto Sans", sans-serif`;
-    while (size > 48 && ctx.measureText(zone.label).width > maxPx) {
+    while (size > 24 && ctx.measureText(label).width > maxW) {
       size -= 4;
       ctx.font = `600 ${size}px "Noto Sans", sans-serif`;
     }
-    ctx.fillStyle = "rgba(18, 14, 10, 0.32)";
-    ctx.fillText(zone.label, cx + Math.max(2, size * 0.015), cy + Math.max(2, size * 0.015));
-    ctx.fillStyle = "#e9e2d6";
-    ctx.fillText(zone.label, cx, cy);
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "rgba(40, 28, 24, 0.25)";
+    ctx.fillText(label, cw / 2 + 3, ch / 2 + 3);
+    ctx.fillStyle = edge;
+    ctx.fillText(label, cw / 2, ch / 2);
   }
+  return canvasTexture(canvas, renderer);
 }
 
-/** Threshold strips where two floor finishes meet. */
-function paintThresholds(p: FloorPainter) {
-  const { ctx } = p;
-  ctx.fillStyle = "#3a3733";
-  const strip = (x0: number, z0: number, x1: number, z1: number) => {
-    const [a, b] = p.px(x0, z0);
-    const [c, d] = p.px(x1, z1);
-    ctx.fillRect(a, b, Math.max(2, c - a), Math.max(2, d - b));
-  };
-  strip(-14, 4.585, 14, 4.615);
+/** Sky gradient used as the scene background. */
+export function skyTexture(): CanvasTexture {
+  const { canvas, ctx } = makeCanvas(16, 512);
+  const g = ctx.createLinearGradient(0, 0, 0, 512);
+  g.addColorStop(0, "#8fc3ea");
+  g.addColorStop(0.55, "#cfe5f4");
+  g.addColorStop(1, "#f6efe6");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 16, 512);
+  const tex = new CanvasTexture(canvas);
+  tex.colorSpace = SRGBColorSpace;
+  return tex;
 }
 
-/** Paints roughness: carpet matte, wood satin, concrete and tile with some sheen. */
-function paintRoughness(ctx: CanvasRenderingContext2D, w: number, h: number) {
-  const p = new FloorPainter(ctx, w, h);
-  const fill = (rect: Rect, v: number) => {
-    const [x0, y0] = p.px(rect.x0, rect.z0);
-    const [x1, y1] = p.px(rect.x1, rect.z1);
-    ctx.fillStyle = `rgb(${v},${v},${v})`;
-    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-  };
-  ctx.fillStyle = "rgb(250,250,250)";
-  ctx.fillRect(0, 0, w, h);
-  fill(FLOOR_ZONES.research, 120);
-  fill(FLOOR_ZONES.lounge, 150);
-  fill(FLOOR_ZONES.kitchen, 95);
-  const [cx, cy] = p.px(LOUNGE_RUG.x, LOUNGE_RUG.z);
-  ctx.fillStyle = "rgb(250,250,250)";
+/** An original poster for TOWA's room: dusk sky, sakura branch, her name in big letters. */
+export function posterTexture(renderer: WebGLRenderer): CanvasTexture {
+  const { canvas, ctx } = makeCanvas(512, 720);
+  const sky = ctx.createLinearGradient(0, 0, 0, 720);
+  sky.addColorStop(0, "#f7c6cf");
+  sky.addColorStop(0.6, "#b9c9ef");
+  sky.addColorStop(1, "#6f7fb8");
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 512, 720);
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
   ctx.beginPath();
-  ctx.ellipse(cx, cy, LOUNGE_RUG.rx * p.ppm, LOUNGE_RUG.rz * p.ppm, 0, 0, Math.PI * 2);
+  ctx.arc(360, 210, 90, 0, Math.PI * 2);
   ctx.fill();
-}
-
-export function floorTextures(renderer: WebGLRenderer, plan: OfficePlan): { map: CanvasTexture; roughness: CanvasTexture } {
-  const max = renderer.capabilities.maxTextureSize || 4096;
-  const texW = Math.min(4096, max);
-  const texH = Math.max(2, Math.round(texW * (WORLD.depth / WORLD.width)));
-  const { canvas, ctx } = makeCanvas(texW, texH);
-  const p = new FloorPainter(ctx, texW, texH);
-  const rand = seeded(0xc0ffee);
-
-  paintCarpetTiles(p, { x0: -14, z0: -10, x1: 14, z1: 10 }, rand);
-  paintBroadloom(p, FLOOR_ZONES.corner);
-  paintConcrete(p, FLOOR_ZONES.research, rand);
-  paintOak(p, FLOOR_ZONES.lounge, rand);
-  paintLoungeRug(p);
-  paintTiles(p, FLOOR_ZONES.kitchen, rand);
-  paintThresholds(p);
-  paintLabels(p, plan);
-
-  const rough = makeCanvas(1024, Math.max(2, Math.round(1024 * (WORLD.depth / WORLD.width))));
-  paintRoughness(rough.ctx, rough.canvas.width, rough.canvas.height);
-
-  return { map: canvasTexture(canvas, renderer), roughness: canvasTexture(rough.canvas, renderer, false) };
+  // Branch with blossoms across the top.
+  ctx.strokeStyle = "#5a3b34";
+  ctx.lineWidth = 12;
+  ctx.beginPath();
+  ctx.moveTo(-10, 80);
+  ctx.bezierCurveTo(120, 120, 220, 60, 330, 110);
+  ctx.stroke();
+  const rand = seeded(0x5a6);
+  for (let i = 0; i < 26; i++) {
+    const x = rand() * 340;
+    const y = 50 + rand() * 110;
+    ctx.fillStyle = rand() < 0.5 ? "#ffd3dd" : "#ff9fb6";
+    for (let p = 0; p < 5; p++) {
+      const a = (p / 5) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.ellipse(x + Math.cos(a) * 9, y + Math.sin(a) * 9, 8, 5, a, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  // A simple figure: dark bob haircut, looking at the moon.
+  ctx.fillStyle = "#2c2c2c";
+  ctx.fillRect(190, 420, 130, 200);
+  ctx.beginPath();
+  ctx.ellipse(255, 375, 78, 70, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#f3d9c9";
+  ctx.beginPath();
+  ctx.ellipse(262, 390, 50, 48, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#2c2c2c";
+  ctx.fillRect(205, 335, 112, 34);
+  ctx.fillStyle = "#3b4c8a";
+  ctx.fillRect(236, 388, 14, 18);
+  ctx.fillRect(276, 388, 14, 18);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = '700 120px "Noto Sans", sans-serif';
+  ctx.textAlign = "center";
+  ctx.fillText("TOWA", 256, 700);
+  return canvasTexture(canvas, renderer);
 }
